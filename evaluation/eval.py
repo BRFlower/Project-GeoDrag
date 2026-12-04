@@ -79,7 +79,7 @@ def prepare_eval_models(device: str = 'cuda'):
     clip_model, clip_preprocess = clip.load("ViT-B/32", device=device, jit=False)
     print('Models have been prepared.')
     return {
-        'dift': SDFeaturizer('stabilityai/stable-diffusion-2-1',device=device),
+        'dift': SDFeaturizer(os.environ.get('DIFT_MODEL', 'stabilityai/stable-diffusion-2-1'), device=device),
         'lpips': lpips.LPIPS(net='alex').to(device),
         'clip': clip_model,
         'clip_preprocess': clip_preprocess
@@ -152,7 +152,13 @@ def eval(
 
                 num_channel = ft_source.size(1)
                 src_vec = ft_source[0, :, hp[0], hp[1]].view(1, num_channel, 1, 1)
-                cos_map = cos(src_vec, ft_dragged).cpu().numpy()[0]  # H, W
+                # Chunk over rows: the full [1, C, H, W] cosine intermediate needs
+                # >2 GB for SD-2.1 features at 512x512, which OOMs a 16 GB GPU.
+                cos_chunk = 64
+                cos_map = np.concatenate([
+                    cos(src_vec, ft_dragged[:, :, r0:r0 + cos_chunk]).cpu().numpy()[0]
+                    for r0 in range(0, H, cos_chunk)
+                ], axis=0)  # H, W
                 max_rc = np.unravel_index(cos_map.argmax(), cos_map.shape) # the matched row,col
 
                 # calculate distance

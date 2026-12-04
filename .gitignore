@@ -4,3 +4,8 @@ GeoDrag-interpolation-static-first-win/
 GeoDrag-interpolation-static-first-win-eta0.3/
 **/__pycache__/
 datasets/
+local_pretrained_models/
+output_smoke/
+output_smoke_py38/
+outputs_py38/
+outputs_venv/

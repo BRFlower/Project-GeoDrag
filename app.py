@@ -15,8 +15,8 @@ app_theme = gr.themes.Default()
 # -------- Based configure for Web GUI -------- #
 
 LENGTH=480 # length of the square area displaying/editing images
-DEFAULT_MODEL_PATH = "runwayml/stable-diffusion-v1-5"
-DEFAULT_UNET_PATH  = "SimianLuo/LCM_Dreamshaper_v7"
+DEFAULT_MODEL_PATH = "local_pretrained_models/stable-diffusion-v1-5"
+DEFAULT_UNET_PATH  = "local_pretrained_models/LCM_Dreamshaper_v7"
 DEFAULT_VAE_PATH   = "default"
 DEFAULT_DEPTHANY   = "vitl"
 DEFAULT_DEVICE     = torch.device("cuda")
@@ -146,18 +146,19 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
                                 local_models_dir.mkdir(exist_ok=True, parents=True)
                                 local_models_choice = \
                                     [os.path.join(local_models_dir,d) for d in os.listdir(local_models_dir) if os.path.isdir(os.path.join(local_models_dir,d))]
-                                model_path = gr.Dropdown(value="runwayml/stable-diffusion-v1-5",
+                                model_path = gr.Dropdown(value=DEFAULT_MODEL_PATH,
                                     label="Diffusion Model Path",
                                     choices=[
+                                        DEFAULT_MODEL_PATH,
                                         "runwayml/stable-diffusion-v1-5",
                                         "gsdf/Counterfeit-V2.5",
                                         "stablediffusionapi/anything-v5",
                                         "SG161222/Realistic_Vision_V2.0",
                                     ] + local_models_choice
                                 )
-                                unet_path = gr.Dropdown(value="SimianLuo/LCM_Dreamshaper_v7",
+                                unet_path = gr.Dropdown(value=DEFAULT_UNET_PATH,
                                     label="UNet choice",
-                                    choices=["SimianLuo/LCM_Dreamshaper_v7"] + local_models_choice
+                                    choices=[DEFAULT_UNET_PATH, "SimianLuo/LCM_Dreamshaper_v7"] + local_models_choice
                                 )
                                 vae_path = gr.Dropdown(value="default",
                                     label="VAE choice",

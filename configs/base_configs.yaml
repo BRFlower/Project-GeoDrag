@@ -1,6 +1,6 @@
 # model configs
-base_model: 'runwayml/stable-diffusion-v1-5'
-unet_path: 'SimianLuo/LCM_Dreamshaper_v7'
+base_model: 'local_pretrained_models/stable-diffusion-v1-5'
+unet_path: 'local_pretrained_models/LCM_Dreamshaper_v7'
 vae_path: 'default'
 depth_predictor: 
   encoder: 'vitl'
