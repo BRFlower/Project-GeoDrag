@@ -363,5 +363,8 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
         outputs=[status_md, models, loading_group, main_group]
     )
 
-demo.queue(concurrency_count=1, max_size=20)     
-demo.launch()
+demo.queue(concurrency_count=1, max_size=20)
+demo.launch(
+    server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
+    server_port=int(os.environ.get("GRADIO_SERVER_PORT", "7860")),
+)
