@@ -1,7 +1,10 @@
 import os
+import base64
+from io import BytesIO
 import cv2
 import numpy as np
 import gradio as gr
+from gradio import processing_utils
 from copy import deepcopy
 import PIL
 from PIL import Image
@@ -11,6 +14,45 @@ import matplotlib
 import pickle
 from pathlib import Path
 import torch
+
+
+def _encode_png_file_base64(image):
+    """Save a PIL image as PNG via a real file, then return base64.
+
+    Gradio 3.41's default uses ``BytesIO``; for some arrays Pillow 9.4's
+    ``_encode_tile`` fallback loop never terminates, blocking the ASGI event
+    loop. Saving through a real file uses ``encode_to_file`` and avoids that
+    fallback while keeping the PNG base64 format Gradio's frontend expects.
+    """
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(suffix=".png") as handle:
+        image.save(handle.name, format="PNG")
+        with open(handle.name, "rb") as reader:
+            data = reader.read()
+    return base64.b64encode(data).decode("ascii")
+
+
+def _encode_array_to_png_base64(image_array):
+    image_array = np.ascontiguousarray(np.asarray(image_array))
+    if image_array.ndim == 2:
+        image = Image.fromarray(image_array.astype(np.uint8)).convert("RGB")
+    elif image_array.shape[-1] == 4:
+        image = Image.fromarray(image_array.astype(np.uint8), mode="RGBA")
+    elif image_array.shape[-1] == 3:
+        image = Image.fromarray(image_array.astype(np.uint8), mode="RGB")
+    else:
+        image = Image.fromarray(image_array.astype(np.uint8)).convert("RGB")
+    return _encode_png_file_base64(image)
+
+
+def _encode_pil_to_png_base64(image):
+    return _encode_png_file_base64(image)
+
+
+# Patch at import time; both app.py and the field labs import this module.
+processing_utils.encode_array_to_base64 = _encode_array_to_png_base64
+processing_utils.encode_pil_to_base64 = _encode_pil_to_png_base64
 from .prepare_utils import (
     prepare_input,
     prepare_models,
