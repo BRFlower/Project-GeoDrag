@@ -213,4 +213,6 @@ cd /mnt/workspace/GeoDrag-restart
 - 箭头从 latent 网格采样，起点限制在 mask 内，但较长的真实位移可能使箭头
   末端伸出 mask 边界；这是为了显示实际 `dx/dy` 而不截断向量。
 - 热图和色标使用三种模式共享的像素最大值；最大值来自源图像素换算后的幅度。
-- 未 commit、未部署；未修改模型文件。
+- 交付基线为 `codex/restart-fusion-compare@2ba8f2b`，叠加图实现为 `codex/displacement-overlay@1a33802`。远端工作目录为 `/mnt/workspace/GeoDrag-restart`。
+- 新版服务使用 geodrag 环境的 `python -u app.py`，监听 `0.0.0.0:7864`，启动日志在 `/tmp/geodrag-overlay-7864.log`。7863 是上一版启动时使用的端口。
+- 2026-12-06 21:40（北京时间）复核：`GET http://127.0.0.1:7864/config` 成功，响应包含“叠加”。该检查验证在运行的页面版本；本轮回调与渲染验证范围见上文。

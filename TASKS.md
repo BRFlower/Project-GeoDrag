@@ -178,4 +178,5 @@
   - UI pipeline 与 app callback PASS。
   - 真实示例 `app_results/compare/compare_overlay.png` 生成成功：
     `1828x542`，共享色标 `119.2694 px`。
-- 本轮未 commit、未部署。
+- 融合比较版已保存到 `codex/restart-fusion-compare`（`2ba8f2b`）。移动场叠加版已提交到 `codex/displacement-overlay`（`1a33802`），并于 2026-12-06 在 DSW 端口 **7864** 上线。
+- 打开 7864，画掩码、选拖点并点击 **Compare**，即可查看三种策略的编辑图和移动场。21:40 已确认运行中的页面提供叠加图。
