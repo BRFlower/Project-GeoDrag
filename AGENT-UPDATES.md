@@ -216,3 +216,7 @@ cd /mnt/workspace/GeoDrag-restart
 - 交付基线为 `codex/restart-fusion-compare@2ba8f2b`，叠加图实现为 `codex/displacement-overlay@1a33802`。远端工作目录为 `/mnt/workspace/GeoDrag-restart`。
 - 新版服务使用 geodrag 环境的 `python -u app.py`，监听 `0.0.0.0:7864`，启动日志在 `/tmp/geodrag-overlay-7864.log`。7863 是上一版启动时使用的端口。
 - 2026-12-06 21:40（北京时间）复核：`GET http://127.0.0.1:7864/config` 成功，响应包含“叠加”。该检查验证在运行的页面版本；本轮回调与渲染验证范围见上文。
+
+## 2026-12-06 23:15 · 启动验证
+
+从提交 177311c 启动 app.py。通过 SSH 转发请求 Gradio 的 /config，组件列表包含 Compare。本次检查覆盖启动与页面配置，未复测图片生成。
