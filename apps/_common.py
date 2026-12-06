@@ -509,14 +509,24 @@ class _RootPathMiddleware:
         await self.app(scope, receive, send)
 
 
-def launch_lab(demo, default_port):
+def launch_lab(
+    demo,
+    default_port,
+    preload_depth=True,
+    concurrency_count=1,
+    max_size=64,
+):
     from starlette.middleware import Middleware
 
     port = int(os.environ.get("GRADIO_SERVER_PORT", default_port))
     root_path = os.environ.get("GRADIO_ROOT_PATH", "").rstrip("/")
     if not root_path and os.environ.get("JUPYTER_NAME"):
         root_path = f"/{os.environ['JUPYTER_NAME']}/ide/proxy/{port}"
-    demo.queue(concurrency_count=1, max_size=20)
+    if preload_depth:
+        # Load once at startup: the first render is then fast, which avoids the
+        # "click repeatedly while the model is loading" queue pile-up.
+        get_depth_predictor()
+    demo.queue(concurrency_count=concurrency_count, max_size=max_size)
     demo.launch(
         server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
         server_port=port,

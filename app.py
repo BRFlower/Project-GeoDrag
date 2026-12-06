@@ -425,7 +425,7 @@ if not _root_path and os.environ.get("JUPYTER_NAME"):
     # PAI DSW gateway pattern, e.g. /dsw-957274/ide/proxy/7860
     _root_path = "/{}/ide/proxy/{}".format(os.environ["JUPYTER_NAME"], _server_port)
 
-demo.queue(concurrency_count=1, max_size=20)
+demo.queue(concurrency_count=1, max_size=64)
 demo.launch(
     server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
     server_port=_server_port,

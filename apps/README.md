@@ -8,7 +8,13 @@
 ```bash
 conda activate geodrag
 cd /mnt/workspace/Project-GeoDrag
-bash apps/run_all.sh          # 启动 7861–7865
+
+# 只启动 7866 Gallery（推荐，资源占用最低）
+bash apps/run_gallery.sh
+bash apps/stop_gallery.sh
+
+# 或启动全部界面
+bash apps/run_all.sh          # 启动 7861–7866
 bash apps/stop_all.sh         # 停止
 ```
 
@@ -25,8 +31,30 @@ bash apps/stop_all.sh         # 停止
 | 7866 | `field_gallery_app.py` | 一次计算展示全部 7 种渲染 | 否 |
 | 7865 | `app.py` | 真正的扩散编辑结果 + motion field | 是 |
 
-快速界面只加载 Depth Anything V2（约 1.3 GB 权重），打开即可用；生成界面
-首次打开会加载扩散模型，约 60 秒。
+快速界面只加载 Depth Anything V2（约 1.3 GB 权重）。**启动时会预加载深度
+模型**，所以第一次点 Render 不需要再等模型加载；生成界面首次打开会加载扩散
+模型，约 60 秒。
+
+### 排查 "The application is too busy"
+
+Gradio 队列的默认上限是 20；如果首次渲染较慢时连续点击/刷新，队列可能被
+占满，页面会提示 busy。现在字段实验室已：
+
+- 启动时预加载深度模型（首次渲染快）；
+- 把队列上限提高到 64（`apps/_common.py::launch_lab`）。
+
+如果仍然 busy，查看队列：
+
+```bash
+curl http://127.0.0.1:7866/queue/status
+```
+
+`queue_size` 接近 64 说明有请求堆积；重启即可清空：
+
+```bash
+bash apps/stop_all.sh
+bash apps/run_all.sh
+```
 
 ## 使用步骤
 

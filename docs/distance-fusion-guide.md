@@ -51,7 +51,16 @@ cd /mnt/workspace/Project-GeoDrag
 最终指标必须使用官方环境 `geodrag`（Python 3.8.5 + torch 2.0.0）。
 不要设置 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments`（torch 2.0.0 会启动报错）。
 
-### 2.2 一键启动全部可视化
+### 2.2 只启动 Gallery（7866）
+
+如果只想用一个页面看全部渲染，推荐只启动 7866：
+
+```bash
+bash apps/run_gallery.sh     # 启动
+bash apps/stop_gallery.sh    # 停止
+```
+
+### 2.3 一键启动全部可视化
 
 ```bash
 bash apps/run_all.sh
@@ -87,7 +96,7 @@ apps/logs/<name>.pid
 START_GENERATION=0 bash apps/run_all.sh
 ```
 
-### 2.3 单独启动某个实验室
+### 2.4 单独启动某个实验室
 
 ```bash
 GRADIO_SERVER_PORT=7861 python apps/field_heatmap_app.py
@@ -103,7 +112,7 @@ GRADIO_SERVER_PORT=7866 python apps/field_gallery_app.py
 GRADIO_SERVER_PORT=7865 python app.py
 ```
 
-### 2.4 浏览器访问
+### 2.5 浏览器访问
 
 本机：
 
@@ -125,7 +134,7 @@ https://dsw-gateway-cn-shanghai.data.aliyuncs.com/dsw-957274/ide/proxy/<port>/
 
 所有界面都复用 `app.py` 同款的 `_RootPathMiddleware`，支持 DSW 的路径前缀反代。
 
-### 2.5 使用步骤
+### 2.6 使用步骤
 
 1. **上传图片并涂 mask**：左侧画布用画笔涂出允许移动的区域。
 2. **点击点对**：右侧图先点 handle（红点），再点 target（蓝点）；重复添加。
@@ -331,3 +340,6 @@ CFG=configs/exp_fusion_depth_l2.yaml OUT=outputs_exp/full_fusion_depth_l2 \
   多 handle 差异；67 例确认集已经是更有针对性的检验。
 - 实验室 7861–7864、7866 只加载 Depth Anything V2；7865 加载完整扩散模型。
 - 如果显存紧张，先只开需要的页面，或 `START_GENERATION=0 bash apps/run_all.sh`。
+- 字段实验室启动时会预加载深度模型，队列上限 64；如果页面提示
+  `The application is too busy`，先看 `curl http://127.0.0.1:7866/queue/status`，
+  队列堆积时执行 `bash apps/stop_gallery.sh && bash apps/run_gallery.sh` 清空。
