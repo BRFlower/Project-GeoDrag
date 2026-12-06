@@ -68,6 +68,20 @@ These parameters control the inversion, optimization, and motion behavior during
 | `fill_mode` | string | `'interpolation'` | Defines how to fill NULL regions after relocation (`interpolation`, `inpaint`, `0`). | 
 | `interpolation_model` | string | `'static'` | Model used to interpolate NULL regions after relocation (`'dynamic'`, `'static'`). Dynamic gives adaptive interpolation; static is simpler.|
 | `relocation_model` | string | `'first-win'` | Strategy to resolve pixel ownership when multiple relocation influences overlap. |
+| `depth_weight` | float | `4.0` | Depth penalty for the multi-handle absolute partition's Dijkstra cost. `0.0` reproduces the paper's plain Euclidean nearest-handle partition. |
+| `partition_mode` | string | `'absolute'` | Multi-handle aggregation: `absolute` (paper hard partition), `full_mask_hard` (full-mask per-handle fields + nearest one-hot), `fusion` (distance/depth-weighted vector blend). |
+| `fusion_power` | float | `2.0` | Inverse-distance exponent `p` for `partition_mode='fusion'`. |
+| `fusion_eps` | float | `1e-3` | Positive stabilizer in the fusion log-distance. |
+| `fusion_anchor_radius` | float | `0.0` | Radius (latent cells) where fusion weights are replaced by a one-hot nearest-handle assignment. `0` disables. |
+| `fusion_depth_mode` | string | `'none'` | `none` or `similarity`; `similarity` multiplies the fusion weight by `exp(-lambda * |D(x) - D(handle)|)`. |
+| `fusion_depth_lambda` | float | `0.0` | Strength of the depth-similarity gate. `0` is exactly spatial fusion. |
+| `fusion_depth_norm` | string | `'mask'` | Depth normalization range for the gate: `mask` or `image`. |
+
+> **Paper baseline:** use `partition_mode: 'absolute'` with `depth_weight: 0.0`.
+> The UI keeps `depth_weight = 4.0` to preserve its previous behaviour; the
+> paper-baseline experiment configs under `configs/exp_*.yaml` set it to `0.0`.
+> For multi-handle inputs, `absolute` and the two full-mask modes produce the
+> same result when there is only one handle.
 
 ---
 
@@ -146,6 +160,14 @@ points_scale: 1.0
 fill_mode: 'interpolation'
 interpolation_model: 'dynamic'
 relocation_model: 'first-win'
+depth_weight: 4.0
+partition_mode: 'absolute'
+fusion_power: 2.0
+fusion_eps: 1e-3
+fusion_anchor_radius: 0.0
+fusion_depth_mode: 'none'
+fusion_depth_lambda: 0.0
+fusion_depth_norm: 'mask'
 
 # lora configs (optional)
 lora: 

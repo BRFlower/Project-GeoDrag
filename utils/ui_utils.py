@@ -86,7 +86,8 @@ def clear_all(length=480):
     return gr.Image.update(value=None, height=length, width=length, interactive=True), \
         gr.Image.update(value=None, height=length, width=length, interactive=False), \
         gr.Image.update(value=None, height=length, width=length, interactive=False), \
-        [], None, None
+        [], None, None, \
+        gr.Image.update(value=None)
         
 def save_depth_map(depth, save_dir, timestamp):
     cmap = matplotlib.colormaps.get_cmap('Spectral_r')
@@ -133,7 +134,12 @@ def run_drag_interface(
     fill_model,
     interpolation_model,
     relocation_model,
-    
+    partition_mode,
+    fusion_power,
+    fusion_depth_mode,
+    fusion_depth_lambda,
+    depth_weight,
+
     lora_path,
     
     device,
@@ -161,6 +167,14 @@ def run_drag_interface(
         'fill_mode': fill_model,
         'interpolation_model': interpolation_model,
         'relocation_model': relocation_model,
+        'depth_weight': depth_weight,
+        'partition_mode': partition_mode,
+        'fusion_power': fusion_power,
+        'fusion_eps': 1e-3,
+        'fusion_anchor_radius': 0.0,
+        'fusion_depth_mode': fusion_depth_mode,
+        'fusion_depth_lambda': fusion_depth_lambda,
+        'fusion_depth_norm': 'mask',
         'lora': None,
         'lora_configs': None,
     }
@@ -189,12 +203,14 @@ def run_drag_interface(
         vae_scale_factor=drag_model.vae_scale_factor,
         verbose=False)
 
-    edited_image  = run_drag(
+    edited_image, flow_vis = run_drag(
         drag_model,
         depth_predictor,
         model_input=input,
         configs=cfg,
-        lora_path=lora_path,)
+        lora_path=lora_path,
+        return_flow_vis=True,
+    )
     edited_image = postprocess_output(edited_image, *input['original_image'].shape[2:])
     
     # save
@@ -214,8 +230,10 @@ def run_drag_interface(
 
     Image.fromarray(summary).save(output / "summary.png")
     Image.fromarray(edited_image).save(output / "dragged_image.png")
-        
-    return edited_image
+    if flow_vis is not None:
+        Image.fromarray(flow_vis).save(output / "flow_field.png")
+
+    return edited_image, flow_vis
 
 def store_sample(input_image, sample_save_dir, selected_points, prompt):
     sample_save_dir = Path(sample_save_dir)

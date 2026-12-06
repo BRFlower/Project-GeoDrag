@@ -1,0 +1,8 @@
+# Cross-depth / multi-object qualitative cases, selected from
+# experiments/depth_separation.csv and confirmed visually.
+human_full_body/SY_2023-09-15-1935-03
+other_objects/JH_2023-09-15-1012-49
+interior_design/SY_2023-09-15-1656-05
+building_countryside_view/YAN_2023-09-16-1553-04
+# Same-object / depth-gradient control (large handle depth difference).
+other_objects/JH_2023-09-15-0951-47

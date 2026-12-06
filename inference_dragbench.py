@@ -34,11 +34,29 @@ def evaluate(
     lora_path_root: str = None,
     which_lora: str = '80',
     device: str = 'cuda',
-    type_data: str = 'float16'
+    type_data: str = 'float16',
+    case_list: str = None,
 ):
+    """Run DragBench inference.
+
+    ``case_list`` optionally points to a text file with one ``category/case``
+    entry per line (blank lines and ``#`` comments ignored). When omitted, the
+    full benchmark is processed, preserving the original behaviour.
+    """
+    seed_everything(42)
     device = torch.device(device)
     dtype = getattr(torch, type_data)
-    
+
+    case_filter = None
+    if case_list is not None:
+        case_filter = {
+            line.strip().strip('/')
+            for line in Path(case_list).read_text().splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        }
+        if not case_filter:
+            raise ValueError(f"case_list {case_list} contains no cases")
+
     cfg = OmegaConf.load(cfg_file_name)
     cfg['n_actual_inference_step'] = round(cfg['inversion_strength'] * cfg['n_inference_step'])
     
@@ -63,14 +81,19 @@ def evaluate(
     for cat in DRAGBENCH_CATEGORY:
         CAT_PATH = benchmark_path / cat
         assert CAT_PATH.exists(), f"{CAT_PATH} does not exist."
+        if case_filter is not None:
+            # Keep the output tree compatible with ``evaluation benchmark``.
+            (output / cat).mkdir(parents=True, exist_ok=True)
         print(f"Processing {cat} ...")
         if lora_path_root is not None:
             lora_path_cat = lora_path_root / f"{cat}_lora.safetensors"
             assert lora_path_cat.exists(), f"{lora_path_cat} does not exist."
         else:
             lora_path_cat = None
-        for case in CAT_PATH.iterdir():
+        for case in sorted(CAT_PATH.iterdir()):
             if case.is_dir():
+                if case_filter is not None and f"{cat}/{case.name}" not in case_filter:
+                    continue
                 if lora_path_cat is not None:
                     lora_path = lora_path_cat / f"{case.name}" / f"{which_lora}"
                     print(f"Using LoRA from {lora_path}")

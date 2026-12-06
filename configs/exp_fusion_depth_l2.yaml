@@ -1,0 +1,30 @@
+base_model: local_pretrained_models/stable-diffusion-v1-5
+unet_path: local_pretrained_models/LCM_Dreamshaper_v7
+vae_path: default
+depth_predictor:
+  encoder: vitl
+  pretrained: checkpoints/depth_anything_v2_vitl.pth
+inversion_strength: 0.7
+n_inference_step: 10
+guidance_scale: 1.0
+gamma: 1.0
+upper_scale: 5.0
+lower_scale: 0.0
+alpha: 1.0
+beta: 1.0
+eta: 0.3
+tau: 1.0
+points_scale: 1.0
+fill_mode: interpolation
+interpolation_model: static
+relocation_model: first-win
+depth_weight: 0.0
+partition_mode: fusion
+fusion_power: 2.0
+fusion_eps: 1e-3
+fusion_anchor_radius: 0.0
+fusion_depth_mode: similarity
+fusion_depth_lambda: 2.0
+fusion_depth_norm: mask
+lora: null
+lora_configs: null

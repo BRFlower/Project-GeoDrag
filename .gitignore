@@ -7,5 +7,8 @@ datasets/
 local_pretrained_models/
 output_smoke/
 output_smoke_py38/
+output_smoke_exp/
+outputs_exp/
+apps/logs/
 outputs_py38/
 outputs_venv/

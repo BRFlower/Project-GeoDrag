@@ -2,6 +2,7 @@ import os
 import gradio as gr
 import torch
 from pathlib import Path
+from starlette.middleware import Middleware
 from utils import (
     store_img, 
     get_points, 
@@ -139,7 +140,16 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
                                 points_scale = gr.Number(value=1.0, label="Points scale", precision=None)
                                 guidance_scale = gr.Number(value=1.0, label="Guidance scale", precision=None)
                                 tau = gr.Number(value=1.0, label="Tau", precision=None)
-                                
+                            with gr.Row():
+                                partition_mode = gr.Radio(choices=["absolute", "full_mask_hard", "fusion"], value="absolute", label="Partition mode",
+                                    info="absolute: paper hard partition; full_mask_hard: full-mask fields + nearest one-hot; fusion: distance/depth-weighted blend.")
+                                fusion_power = gr.Number(value=2.0, label="Fusion power", precision=None)
+                                fusion_depth_mode = gr.Radio(choices=["none", "similarity"], value="none", label="Fusion depth mode",
+                                    info="similarity: exp(-lambda*|depth(x)-depth(handle)|) gate.")
+                                fusion_depth_lambda = gr.Number(value=0.0, label="Fusion depth lambda", precision=None)
+                                depth_weight = gr.Slider(0.0, 8.0, value=4.0, step=0.5, label="Depth weight (absolute)",
+                                    info="Only for partition_mode=absolute. 0 = paper baseline; >0 = depth-aware Dijkstra.")
+
                         with gr.Tab("Base Model Config"):
                             with gr.Row():
                                 local_models_dir = Path('local_pretrained_models')
@@ -190,6 +200,18 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
                 undo_button = gr.Button("Undo point")
                 run_button = gr.Button("Run")
                 clear_all_button = gr.Button("Clear All")
+            with gr.Accordion("Pixel Motion Distance Field", open=True):
+                with gr.Row():
+                    with gr.Column():
+                        gr.Markdown("""<p style="text-align: center; font-size: 20px">Displacement of Each Pixel</p>""")
+                        flow_image = gr.Image(type="numpy", label="Motion Distance Field",
+                            show_label=True, height=LENGTH, width=LENGTH, interactive=False)
+                        gr.Markdown(
+                            "<p style='text-align:center;color:#6b7280;font-size:13px'>"
+                            "Heatmap: how far each pixel is dragged, in image pixels. "
+                            "Arrows: drag direction (true pixel length). "
+                            "Only the masked region is intended to move.</p>"
+                        )
             with gr.Accordion("LoRA (Optional)", open=False):
                 with gr.Row():
                     prompt = gr.Textbox(label="Prompt", info='Text prompt for the model')
@@ -252,7 +274,8 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
         output_image,
         selected_points,
         original_image,
-        mask]
+        mask,
+        flow_image]
     )
     
     def run_guard(models_obj, *rest):
@@ -286,10 +309,15 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
          fill_model,
          interpolation_model,
          relocation_model,
+         partition_mode,
+         fusion_power,
+         fusion_depth_mode,
+         fusion_depth_lambda,
+         depth_weight,
          lora_path,
          gr.State(DEFAULT_DEVICE)
         ],
-        [output_image]
+        [output_image, flow_image]
     )
     
     save_button.click(
@@ -363,8 +391,46 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
         outputs=[status_md, models, loading_group, main_group]
     )
 
+class _RootPathMiddleware:
+    """Support being served under an external reverse-proxy path prefix.
+
+    Gradio's frontend builds its queue WebSocket URL from the ASGI ``root_path``
+    reported in the page config. Behind a path-prefix proxy (e.g. the PAI DSW
+    gateway at /dsw-<id>/ide/proxy/<port>/) that value is empty, so the browser
+    connects to ``wss://<host>/queue/join`` and the UI spins forever. This
+    middleware records the prefix as ``root_path`` and also strips it from
+    inbound paths, so it works whether or not the proxy keeps the prefix.
+    """
+
+    def __init__(self, app, prefix: str):
+        self.app = app
+        self.prefix = prefix.rstrip("/")
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and self.prefix:
+            scope = dict(scope)
+            path = scope.get("path", "")
+            if path == self.prefix or path.startswith(self.prefix + "/"):
+                scope["path"] = path[len(self.prefix):] or "/"
+                raw = scope.get("raw_path")
+                if raw:
+                    scope["raw_path"] = raw[len(self.prefix.encode()):] or b"/"
+            scope["root_path"] = self.prefix
+        await self.app(scope, receive, send)
+
+
+_server_port = int(os.environ.get("GRADIO_SERVER_PORT", "7860"))
+_root_path = os.environ.get("GRADIO_ROOT_PATH", "").rstrip("/")
+if not _root_path and os.environ.get("JUPYTER_NAME"):
+    # PAI DSW gateway pattern, e.g. /dsw-957274/ide/proxy/7860
+    _root_path = "/{}/ide/proxy/{}".format(os.environ["JUPYTER_NAME"], _server_port)
+
 demo.queue(concurrency_count=1, max_size=20)
 demo.launch(
     server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
-    server_port=int(os.environ.get("GRADIO_SERVER_PORT", "7860")),
+    server_port=_server_port,
+    root_path=_root_path,
+    app_kwargs={
+        "middleware": [Middleware(_RootPathMiddleware, prefix=_root_path)]
+    } if _root_path else None,
 )

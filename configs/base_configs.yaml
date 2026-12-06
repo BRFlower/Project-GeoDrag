@@ -21,6 +21,14 @@ points_scale: 1.0
 fill_mode: 'interpolation'
 interpolation_model: 'static'
 relocation_model: 'first-win'
+depth_weight: 4.0
+partition_mode: 'absolute'
+fusion_power: 2.0
+fusion_eps: 1e-3
+fusion_anchor_radius: 0.0
+fusion_depth_mode: 'none'
+fusion_depth_lambda: 0.0
+fusion_depth_norm: 'mask'
 
 # lora configs (optional)
 lora: 
