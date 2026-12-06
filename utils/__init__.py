@@ -8,7 +8,8 @@ __attributes = {
     'get_points': 'ui_utils',  
     'undo_points': 'ui_utils', 
     'clear_all': 'ui_utils', 
-    'run_drag_interface': 'ui_utils', 
+    'run_drag_interface': 'ui_utils',
+    'run_compare_interface': 'ui_utils',
     'store_sample': 'ui_utils',
     'load_model': 'ui_utils',
     

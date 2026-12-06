@@ -3,11 +3,12 @@ import gradio as gr
 import torch
 from pathlib import Path
 from utils import (
-    store_img, 
-    get_points, 
-    undo_points, 
-    clear_all, 
-    run_drag_interface, 
+    store_img,
+    get_points,
+    undo_points,
+    clear_all,
+    run_drag_interface,
+    run_compare_interface,
     store_sample,
     load_model,
 )
@@ -21,6 +22,20 @@ DEFAULT_VAE_PATH   = "default"
 DEFAULT_DEPTHANY   = "vitl"
 DEFAULT_DEVICE     = torch.device("cuda")
 DEFAULT_DTYPE      = torch.float16
+
+
+def compare_guard(models_obj, *rest):
+    """Guard + error surface for the Compare button (module level for tests)."""
+    if models_obj is None:
+        raise gr.Error("Model not ready yet. Please wait for loading to finish.")
+    try:
+        final_mosaic, flow_mosaic, status = run_compare_interface(models_obj, *rest)
+    except Exception as exc:
+        import traceback
+        raise gr.Error(
+            "Compare failed: {}\n{}".format(exc, traceback.format_exc()[-2000:])
+        )
+    return final_mosaic, flow_mosaic, status, gr.Accordion.update(open=True)
 
 loading_css = """
 :root,[data-theme]{
@@ -188,7 +203,26 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
             with gr.Row():
                 undo_button = gr.Button("Undo point")
                 run_button = gr.Button("Run")
+                compare_button = gr.Button("Compare")
                 clear_all_button = gr.Button("Clear All")
+            with gr.Accordion("🔬 Compare modes (original partition vs full-mask variants)", open=False) as compare_accordion:
+                gr.Markdown(
+                    "Uses the current image, mask and handle/target pairs. All "
+                    "three modes share one inversion latent, the same depth map "
+                    "and the same sampling seed; only multi-handle aggregation "
+                    "changes. No extra depth gate is applied."
+                )
+                compare_final_image = gr.Image(
+                    type="numpy",
+                    label="Final images side by side: original partition | full-mask nearest | full-mask inverse-square",
+                    interactive=False,
+                )
+                compare_flow_image = gr.Image(
+                    type="numpy",
+                    label="Common-scale flow previews (hue=direction, brightness=|flow|)",
+                    interactive=False,
+                )
+                compare_status = gr.Markdown("Run Compare to populate this panel.")
             with gr.Accordion("LoRA (Optional)", open=False):
                 with gr.Row():
                     prompt = gr.Textbox(label="Prompt", info='Text prompt for the model')
@@ -290,7 +324,39 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
         ],
         [output_image]
     )
-    
+
+    compare_button.click(
+        compare_guard,
+        [models,
+         original_image,
+         input_image,
+         mask,
+         prompt,
+         selected_points,
+         model_path,
+         unet_path,
+         vae_path,
+         depthanythingv2,
+         inversion_strength,
+         n_inference_step,
+         gamma_ratio,
+         upper_scale,
+         lower_scale,
+         alpha,
+         beta,
+         eta,
+         tau,
+         points_scale,
+         guidance_scale,
+         fill_model,
+         interpolation_model,
+         relocation_model,
+         lora_path,
+         gr.State(DEFAULT_DEVICE)
+        ],
+        [compare_final_image, compare_flow_image, compare_status, compare_accordion]
+    )
+
     save_button.click(
         store_sample,
         [canvas, save_dir, selected_points, prompt],
