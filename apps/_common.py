@@ -12,6 +12,7 @@ and renders the resulting displacement field / ownership in a different style.
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +63,9 @@ HANDLE_COLORS = [
 ]
 
 _DEPTH_CACHE = {}
+# The field labs do not use Gradio's queue (it can wedge when a browser tab
+# disconnects mid-request). Serialize the actual inference in-process instead.
+_COMPUTE_LOCK = threading.Lock()
 
 
 # --------------------------------------------------------------------------- #
@@ -142,7 +146,7 @@ def prepare_field_inputs(image, mask, points, device):
     }
 
 
-def compute_field(
+def _compute_field_locked(
     image,
     mask,
     points,
@@ -187,6 +191,12 @@ def compute_field(
         raw_depth, (inputs["latent_w"], inputs["latent_h"]), interpolation=cv2.INTER_LINEAR
     )
     return flow_np, diag, depth_np, inputs
+
+
+def compute_field(*args, **kwargs):
+    """Serialize inference without using Gradio's queue machinery."""
+    with _COMPUTE_LOCK:
+        return _compute_field_locked(*args, **kwargs)
 
 
 # --------------------------------------------------------------------------- #
@@ -513,6 +523,7 @@ def launch_lab(
     demo,
     default_port,
     preload_depth=True,
+    use_queue=False,
     concurrency_count=1,
     max_size=64,
 ):
@@ -526,7 +537,11 @@ def launch_lab(
         # Load once at startup: the first render is then fast, which avoids the
         # "click repeatedly while the model is loading" queue pile-up.
         get_depth_predictor()
-    demo.queue(concurrency_count=concurrency_count, max_size=max_size)
+    if use_queue:
+        # Field labs do not use the queue by default: a disconnected browser tab
+        # can wedge Gradio 3.41's single worker and show "The application is too
+        # busy". Inference is serialized by _COMPUTE_LOCK instead.
+        demo.queue(concurrency_count=concurrency_count, max_size=max_size)
     demo.launch(
         server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
         server_port=port,

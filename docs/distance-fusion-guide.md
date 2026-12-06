@@ -340,6 +340,7 @@ CFG=configs/exp_fusion_depth_l2.yaml OUT=outputs_exp/full_fusion_depth_l2 \
   多 handle 差异；67 例确认集已经是更有针对性的检验。
 - 实验室 7861–7864、7866 只加载 Depth Anything V2；7865 加载完整扩散模型。
 - 如果显存紧张，先只开需要的页面，或 `START_GENERATION=0 bash apps/run_all.sh`。
-- 字段实验室启动时会预加载深度模型，队列上限 64；如果页面提示
-  `The application is too busy`，先看 `curl http://127.0.0.1:7866/queue/status`，
-  队列堆积时执行 `bash apps/stop_gallery.sh && bash apps/run_gallery.sh` 清空。
+- 字段实验室启动时会预加载深度模型，并**默认不使用 Gradio 队列**
+  （避免断开的浏览器标签页卡住 worker，导致 UI 在 `queue` / `processing`
+  之间反复跳）；推理用进程内锁串行化。若页面仍显示旧状态，强制刷新或执行
+  `bash apps/stop_gallery.sh && bash apps/run_gallery.sh` 重启。

@@ -35,26 +35,24 @@ bash apps/stop_all.sh         # 停止
 模型**，所以第一次点 Render 不需要再等模型加载；生成界面首次打开会加载扩散
 模型，约 60 秒。
 
-### 排查 "The application is too busy"
+### 关于 "The application is too busy" / Queue processing
 
-Gradio 队列的默认上限是 20；如果首次渲染较慢时连续点击/刷新，队列可能被
-占满，页面会提示 busy。现在字段实验室已：
+Gradio 3.41 的队列在浏览器标签页中途断开时可能卡住单个 worker，UI 会在
+`queue` / `processing` 之间反复跳、但不返回结果。字段实验室每次渲染只要
+约 0.3 秒，因此现在**默认不使用 `demo.queue()`**：
 
-- 启动时预加载深度模型（首次渲染快）；
-- 把队列上限提高到 64（`apps/_common.py::launch_lab`）。
+- 启动时预加载深度模型，第一次渲染不再等模型加载；
+- 推理用 `apps/_common.py` 里的 `_COMPUTE_LOCK` 在进程内串行化；
+- 不再出现 Gradio 的 `Queue processing` 状态，也不会因队列满而 busy。
 
-如果仍然 busy，查看队列：
-
-```bash
-curl http://127.0.0.1:7866/queue/status
-```
-
-`queue_size` 接近 64 说明有请求堆积；重启即可清空：
+如果浏览器还显示旧状态，强制刷新页面（Ctrl+Shift+R）；或重启 7866：
 
 ```bash
-bash apps/stop_all.sh
-bash apps/run_all.sh
+bash apps/stop_gallery.sh
+bash apps/run_gallery.sh
 ```
+
+> 已停止 7861–7865，只保留 7866 Gallery。
 
 ## 使用步骤
 
