@@ -1,4 +1,5 @@
 import os
+import threading
 import gradio as gr
 import torch
 from pathlib import Path
@@ -22,6 +23,10 @@ DEFAULT_VAE_PATH   = "default"
 DEFAULT_DEPTHANY   = "vitl"
 DEFAULT_DEVICE     = torch.device("cuda")
 DEFAULT_DTYPE      = torch.float16
+
+# Gradio's queue can wedge when a browser tab disconnects mid-request. The app
+# is single-user/single-GPU, so serialize generation in-process instead.
+_RUN_LOCK = threading.Lock()
 
 loading_css = """
 :root,[data-theme]{
@@ -281,7 +286,8 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
     def run_guard(models_obj, *rest):
         if models_obj is None:
             raise gr.Error("Model not ready yet. Please wait for loading to finish.")
-        return run_drag_interface(models_obj, *rest)
+        with _RUN_LOCK:
+            return run_drag_interface(models_obj, *rest)
 
     run_button.click(
         run_guard,
@@ -376,7 +382,7 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
             gr.update(visible=True),
             gr.update(visible=False)
         )
-        mdls = load_model(model_path_v, unet_path_v, vae_path_v, depth_v, device_v, dtype_v)
+        mdls = load_model(model_path_v, unet_path_v, vae_path_v, depth_v, device_v, dtype_v, force=True)
         yield (
             gr.update(value="The model has been reloaded!"), 
             mdls,
@@ -425,7 +431,8 @@ if not _root_path and os.environ.get("JUPYTER_NAME"):
     # PAI DSW gateway pattern, e.g. /dsw-957274/ide/proxy/7860
     _root_path = "/{}/ide/proxy/{}".format(os.environ["JUPYTER_NAME"], _server_port)
 
-demo.queue(concurrency_count=1, max_size=64)
+# No demo.queue(): Gradio 3.41's single worker can wedge on a disconnected
+# browser tab. _RUN_LOCK serializes generation instead.
 demo.launch(
     server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
     server_port=_server_port,

@@ -256,13 +256,26 @@ def store_sample(input_image, sample_save_dir, selected_points, prompt):
             "mask": mask
         }, f)
 
-def load_model(model_path, unet_path, vae_path, depthanythingv2, device, dtype):
-    models = prepare_models(
-        base_model=model_path,
-        unet=unet_path,
-        vae=vae_path,
-        DepthPredictor={'encoder': depthanythingv2, 'pretrained': DEPTH_ANYTHING_V2[depthanythingv2]},
-        device=device,
-        dtype=dtype)
-    return models
+_MODEL_CACHE = {}
+
+
+def load_model(model_path, unet_path, vae_path, depthanythingv2, device, dtype, force=False):
+    """Load models once per (paths, device, dtype) and reuse across sessions.
+
+    Gradio's ``demo.load`` runs for every browser session. Without a cache a
+    page refresh loads another full copy of the diffusion model and can OOM.
+    """
+    key = (
+        str(model_path), str(unet_path), str(vae_path),
+        str(depthanythingv2), str(device), str(dtype),
+    )
+    if force or key not in _MODEL_CACHE:
+        _MODEL_CACHE[key] = prepare_models(
+            base_model=model_path,
+            unet=unet_path,
+            vae=vae_path,
+            DepthPredictor={'encoder': depthanythingv2, 'pretrained': DEPTH_ANYTHING_V2[depthanythingv2]},
+            device=device,
+            dtype=dtype)
+    return _MODEL_CACHE[key]
     

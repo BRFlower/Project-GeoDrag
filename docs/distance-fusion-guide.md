@@ -344,3 +344,5 @@ CFG=configs/exp_fusion_depth_l2.yaml OUT=outputs_exp/full_fusion_depth_l2 \
   （避免断开的浏览器标签页卡住 worker，导致 UI 在 `queue` / `processing`
   之间反复跳）；推理用进程内锁串行化。若页面仍显示旧状态，强制刷新或执行
   `bash apps/stop_gallery.sh && bash apps/run_gallery.sh` 重启。
+- 完整生成界面 `app.py` 也改为**无队列 + 进程内锁**；`load_model` 按
+  (模型路径, device, dtype) 缓存，浏览器刷新不会重复加载/OOM。

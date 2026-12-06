@@ -52,7 +52,10 @@ bash apps/stop_gallery.sh
 bash apps/run_gallery.sh
 ```
 
-> 已停止 7861–7865，只保留 7866 Gallery。
+完整生成界面 `app.py` 也改为无队列 + `_RUN_LOCK` 串行化；`load_model` 按
+(模型路径, device, dtype) 缓存，刷新浏览器不会重复加载模型。
+
+> 默认只保留 7866 Gallery；需要完整生成时用 `GRADIO_SERVER_PORT=7865 python app.py`。
 
 ## 使用步骤
 
