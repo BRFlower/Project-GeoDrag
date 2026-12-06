@@ -11,7 +11,8 @@ from .drag_utils import (
     run_drag,
     run_drag_compare,
     flow_magnitudes,
-    render_flow_preview,
+    flow_pixel_magnitudes,
+    render_flow_overlay,
     render_image_panel,
     render_horizontal_mosaic,
     PARTITION_MODE_LABELS,
@@ -232,6 +233,11 @@ _COMPARE_PANEL_LABELS = {
     "full_mask_hard": "Full-mask nearest",
     "fusion": "Full-mask inverse-square",
 }
+_COMPARE_PANEL_LABELS_ZH = {
+    "absolute": "原始分割",
+    "full_mask_hard": "全掩码最近邻",
+    "fusion": "全掩码逆平方",
+}
 
 
 def _max_anchor_residual(diagnostics):
@@ -245,12 +251,15 @@ def _max_anchor_residual(diagnostics):
     return max(values) if values else 0.0
 
 
-def _diagnostics_summary(diagnostics, flow):
+def _diagnostics_summary(diagnostics, flow, flow_max_pixels=None):
     flow_np = flow.detach().float().cpu().numpy() if torch.is_tensor(flow) else np.asarray(flow)
     magnitude = flow_magnitudes(flow_np)
     return {
         "mode": diagnostics.get("mode"),
         "flow_max_latent": float(magnitude.max()) if magnitude.size else 0.0,
+        "flow_max_pixels": (
+            float(flow_max_pixels) if flow_max_pixels is not None else None
+        ),
         "flow_finite": bool(np.isfinite(flow_np).all()),
         "anchor_residual_max_in_mask": _max_anchor_residual(diagnostics),
         "weights_sum_min": diagnostics.get("weights_sum_min"),
@@ -396,13 +405,17 @@ def run_compare_interface(
         for mode in _COMPARE_MODES
     }
 
-    magnitudes = {
-        mode: float(flow_magnitudes(result['flows'][mode]).max())
+    pixel_magnitudes = {
+        mode: float(
+            flow_pixel_magnitudes(result['flows'][mode], source_hw).max()
+        )
         for mode in _COMPARE_MODES
     }
-    common_vmax = max([v for v in magnitudes.values() if np.isfinite(v)] or [0.0])
-    if common_vmax <= 0.0:
-        common_vmax = 1.0
+    common_vmax = max(
+        [v for v in pixel_magnitudes.values() if np.isfinite(v)] or [0.0]
+    )
+    if common_vmax < 0.0:
+        common_vmax = 0.0
 
     final_panels = {
         mode: render_image_panel(
@@ -411,8 +424,10 @@ def run_compare_interface(
         for mode in _COMPARE_MODES
     }
     flow_panels = {
-        mode: render_flow_preview(
+        mode: render_flow_overlay(
             result['flows'][mode],
+            source_image,
+            mask,
             max_magnitude=common_vmax,
             target_hw=source_hw,
             label=_COMPARE_PANEL_LABELS[mode],
@@ -435,13 +450,15 @@ def run_compare_interface(
         if weights is not None:
             np.save(output / f"weights_{mode}.npy", weights.numpy())
         Image.fromarray(final_images[mode]).save(output / f"final_{mode}.png")
-        Image.fromarray(flow_panels[mode]).save(output / f"flow_preview_{mode}.png")
+        Image.fromarray(flow_panels[mode]).save(output / f"overlay_{mode}.png")
         summaries[mode] = _diagnostics_summary(
-            result['diagnostics'][mode], result['flows'][mode]
+            result['diagnostics'][mode],
+            result['flows'][mode],
+            flow_max_pixels=pixel_magnitudes[mode],
         )
 
     Image.fromarray(final_mosaic).save(output / "compare_final.png")
-    Image.fromarray(flow_mosaic).save(output / "compare_flow.png")
+    Image.fromarray(flow_mosaic).save(output / "compare_overlay.png")
 
     absolute_flow = result['flows']['absolute'].detach().float()
     hard_flow = result['flows']['full_mask_hard'].detach().float()
@@ -452,7 +469,14 @@ def run_compare_interface(
     summary_payload = {
         "seed": seed,
         "modes": list(_COMPARE_MODES),
-        "common_flow_scale": common_vmax,
+        "overlay": {
+            "common_scale_pixels": common_vmax,
+            "component_conversion": (
+                "dx * source_W / latent_W; dy * source_H / latent_H"
+            ),
+            "y_axis": "image y-down",
+            "mask": "actual edit mask",
+        },
         "hard_vs_absolute_flow_max_abs_diff": hard_vs_absolute_max,
         "diagnostics": summaries,
         "preserved": {
@@ -481,34 +505,39 @@ def run_compare_interface(
     for mode in _COMPARE_MODES:
         summary = summaries[mode]
         rows.append(
-            "| {} | {} | {} | {}..{} | {} |".format(
-                _COMPARE_PANEL_LABELS[mode],
+            "| {} | {} | {} | {} | {}..{} | {} |".format(
+                _COMPARE_PANEL_LABELS_ZH[mode],
                 fmt(summary['flow_max_latent']),
+                fmt(summary['flow_max_pixels']),
                 fmt(summary['anchor_residual_max_in_mask']),
                 fmt(summary['weights_sum_min']),
                 fmt(summary['weights_sum_max']),
-                "yes" if summary['flow_finite'] else "NO",
+                "是" if summary['flow_finite'] else "否",
             )
         )
 
     status = "\n".join([
-        "### Compare complete",
+        "### 对比完成",
         "",
-        "Same DDIM inversion latent, depth map, mask, handle/target points and "
-        f"sampling seed (`{seed}`) for all three modes. No additional depth gate.",
+        "三种聚合模式共享同一次 DDIM 反演 latent、同一 depth map、同一实际 "
+        f"mask、同一组 handle/target 与采样种子（`{seed}`）；没有新增深度门控。",
         "",
-        "| mode | max |flow| (lat) | max anchor residual in mask | weight sum | finite |",
-        "| --- | --- | --- | --- | --- |",
+        "叠加热图：mask 外保留原 RGB；mask 内叠加半透明 turbo 幅度热图；"
+        "白色黑边箭头表示实际 dx/dy（分别按源图 W/latent W 与 H/latent H "
+        "换算为图像像素，y 轴向下）；右侧竖向色标单位为图像像素。",
+        "",
+        "| 模式 | 最大位移 (latent) | 最大位移 (px) | mask 内最大 anchor 残差 | 权重和 | 有限 |",
+        "| --- | --- | --- | --- | --- | --- |",
     ] + rows + [
         "",
-        f"Common flow-preview scale: `{common_vmax:.4f}` latent cells.",
-        f"Full-mask nearest vs original partition max |Δflow|: "
-        f"`{hard_vs_absolute_max:.6g}` latent cells "
-        "(0 confirms the baseline field formula and per-handle R/gamma were preserved).",
+        f"三种叠加热图共享色标：`{common_vmax:.4f}` 图像像素。",
+        f"全掩码最近邻 vs 原始分割的最大位移差："
+        f"`{hard_vs_absolute_max:.6g}` latent cell"
+        "（0 表示基线场公式与 per-handle R/gamma 保持不变）。",
         "",
-        "Preserved: depth formula `(depth / depth_at_handle) ** alpha`, depth "
-        "clamp `[{}, {}]`, per-handle `gamma = gamma_ratio * 2 * R`, and the "
-        "baseline plane-aware/depth-aware fusion formula.".format(
+        "保留：深度公式 `(depth / depth_at_handle) ** alpha`、深度 clamp "
+        "`[{}, {}]`、per-handle `gamma = gamma_ratio * 2 * R`，以及基线 "
+        "plane-aware/depth-aware 融合公式。".format(
             lower_scale, upper_scale
         ),
     ])

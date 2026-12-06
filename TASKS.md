@@ -102,3 +102,80 @@
 - GPU smoke 使用合成图和小步数，只证明前向路径/显存/输出形状可用，不代表
   DragBench 指标。
 - 未 commit；未修改任何模型文件。
+
+## 2026-12-06 · Compare 位移场叠加热图
+
+分支：`codex/displacement-overlay`，基线 `2ba8f2b`。本轮只改变 Compare 的
+位移可视化，不改变 `Run`、命令行推理或位移场计算。
+
+### 目标
+
+- Compare 的三张位移图不再使用 HSV 方向/亮度预览，改为叠加在原始 RGB 上：
+  - mask 外保留原图像素；
+  - mask 内叠加半透明 turbo 幅度热图；
+  - 稀疏白色、黑色描边的 quiver 箭头显示实际 `dx, dy`；
+  - 图像坐标 y 轴向下，箭头不翻转；
+  - 右侧增加竖向色标，刻度单位为图像像素。
+- 三种实际位移场使用同一个共享色标，便于直接比较幅度。
+- 分量换算必须分别使用源图宽/ latent 宽、源图高/ latent 高。
+- 即使位移全为零，也使用实际 mask 绘制热图区域和色标。
+- 保留原有最终编辑图并排对比和全部位移场计算行为。
+
+### 实际实现
+
+- `utils/drag_utils.py`
+  - 新增 `flow_pixel_components`：`dx * source_W / latent_W`、
+    `dy * source_H / latent_H` 分别换算后，将两个分量图重采样到源图尺寸。
+  - 新增 `flow_pixel_magnitudes`：用换算后的像素分量计算幅度，供三种模式
+    共享色标使用。
+  - 新增 `render_flow_colorbar`：右侧竖向 turbo 色标，顶部为共享最大值，
+    底部为 0，刻度文本单位为图像像素（`|d| px`）；零幅度时显示 0.00。
+  - 新增 `render_flow_overlay`：
+    - mask 外逐像素保留原 RGB；mask 内按 `alpha=0.45` 混合 turbo 热图。
+    - 按 latent 网格稀疏采样，箭头直接使用图像像素 `dx/dy`，正 `dy` 向下。
+    - 白色箭头叠加黑色粗描边，箭头起点必须在实际 mask 内。
+    - 热图区域始终来自实际 mask，零位移不会跳过 mask 或色标。
+  - 旧 `render_flow_preview` 保留但 Compare 不再调用。
+  - `displacement_field_computation`、`run_drag_compare`、最终图生成逻辑未改。
+- `utils/ui_utils.py`
+  - Compare 的共享色标改为三种场的像素幅度最大值
+    （`flow_pixel_magnitudes(..., source_hw)`），并传给三个叠加面板。
+  - 重新保存为 `compare_overlay.png` 与 `overlay_<mode>.png`；不再写
+    `compare_flow.png` / `flow_preview_<mode>.png`。
+  - `flow_<mode>.npy`、`weights_<mode>.npy`、`final_<mode>.png`、
+    `compare_final.png` 和 `compare_diagnostics.json` 继续保存。
+  - `compare_diagnostics.json` 新增 `overlay` 段，记录共享像素色标、分量换算、
+    y-down 约定和实际 mask；每个模式新增 `flow_max_pixels`。
+  - 状态栏改为中文，说明叠加规则、像素换算、共享色标，并给出每模式 latent
+    与像素最大位移。
+- `app.py`
+  - Compare 面板说明、最终图标签、叠加图标签和初始状态改为中文。
+  - 叠加图变量更名为 `compare_overlay_image`；按钮输入/输出顺序不变。
+- `scripts/sanity_compare.py`
+  - 新增分量分别换算、mask 外不变、零位移仍绘制实际 mask、y-down 箭头、
+    共享色标、UI 产物与 JSON 字段测试。
+  - 新增 `--render-example`：读取 `app_results/compare/` 中真实原图、mask
+    和三个 `flow_*.npy`，生成 `app_results/compare/compare_overlay.png`。
+  - `--gpu-smoke` 的 flow 预览同步改为叠加热图，输出 `compare_overlay.png`。
+
+### 明确保留
+
+- 三种聚合模式的位移场公式、深度公式/clamp、per-handle `R/gamma`、融合权重
+  和 `run_drag_compare` 的共享反演/深度/seed 行为均未改。
+- `Run` 按钮、命令行 `inference_drag.py` / `inference_dragbench.py` 未改。
+- 最终编辑图并排对比仍为 `compare_final.png` 与 `final_<mode>.png`。
+- 原始分割与初始版本逐元素一致性测试继续通过。
+
+### 验证结果
+
+- 编译通过：
+  `/root/miniconda3/envs/geodrag/bin/python -m py_compile app.py utils/drag_utils.py utils/ui_utils.py utils/__init__.py scripts/sanity_compare.py`
+- 合成/UI/app callback 测试：
+  `/root/miniconda3/envs/geodrag/bin/python scripts/sanity_compare.py --render-example`
+  - 原有基线等价、单/多 handle、融合权重、重复点、退化 mask、空 mask 全部 PASS。
+  - 新增分量换算、mask 外原图保持、零位移实际 mask、y-down 箭头、共享色标
+    全部 PASS。
+  - UI pipeline 与 app callback PASS。
+  - 真实示例 `app_results/compare/compare_overlay.png` 生成成功：
+    `1828x542`，共享色标 `119.2694 px`。
+- 本轮未 commit、未部署。

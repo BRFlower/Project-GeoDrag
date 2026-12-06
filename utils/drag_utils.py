@@ -1394,6 +1394,268 @@ def flow_magnitudes(flow):
     return np.hypot(flow[..., 0], flow[..., 1])
 
 
+def _target_size(target_hw):
+    if target_hw is None:
+        raise ValueError("target_hw (height, width) is required")
+    target_h, target_w = int(target_hw[0]), int(target_hw[1])
+    if target_h <= 0 or target_w <= 0:
+        raise ValueError(f"target_hw must be positive, got {target_hw!r}")
+    return target_h, target_w
+
+
+def flow_pixel_components(flow, target_hw):
+    """Convert latent displacement components to image pixels.
+
+    ``dx`` is scaled by ``target_W / latent_W`` and ``dy`` by
+    ``target_H / latent_H`` separately, then both component maps are resampled
+    to the target image grid.  This keeps non-square aspect ratios correct.
+    The returned ``dy`` uses image coordinates (positive is down); no vertical
+    flip is applied.
+    """
+    flow = _flow_to_numpy(flow)
+    latent_h, latent_w = flow.shape[:2]
+    target_h, target_w = _target_size(target_hw)
+    scale_x = target_w / float(latent_w)
+    scale_y = target_h / float(latent_h)
+    dx = cv2.resize(
+        flow[..., 0] * scale_x,
+        (target_w, target_h),
+        interpolation=cv2.INTER_LINEAR,
+    )
+    dy = cv2.resize(
+        flow[..., 1] * scale_y,
+        (target_w, target_h),
+        interpolation=cv2.INTER_LINEAR,
+    )
+    return dx.astype(np.float32), dy.astype(np.float32)
+
+
+def flow_pixel_magnitudes(flow, target_hw):
+    """Return flow magnitude in image pixels on the target image grid."""
+    dx, dy = flow_pixel_components(flow, target_hw)
+    return np.hypot(dx, dy)
+
+
+def _mask_to_target(mask, target_hw):
+    """Resize the actual edit mask (nearest) to the target image grid."""
+    target_h, target_w = _target_size(target_hw)
+    if torch.is_tensor(mask):
+        mask = mask.detach().float().cpu().numpy()
+    mask_arr = np.asarray(mask)
+    if mask_arr.ndim == 4:
+        mask_arr = mask_arr[0, 0]
+    elif mask_arr.ndim == 3:
+        if mask_arr.shape[0] == 1:
+            mask_arr = mask_arr[0]
+        elif mask_arr.shape[1] == 1:
+            mask_arr = mask_arr[:, 0]
+        elif mask_arr.shape[-1] in (1, 3, 4):
+            mask_arr = mask_arr[..., 0]
+        else:
+            mask_arr = mask_arr[0]
+    if mask_arr.ndim != 2:
+        raise ValueError(
+            f"mask must be 2D after squeezing, got shape {np.asarray(mask).shape}"
+        )
+    if mask_arr.shape != (target_h, target_w):
+        mask_arr = cv2.resize(
+            mask_arr.astype(np.float32),
+            (target_w, target_h),
+            interpolation=cv2.INTER_NEAREST,
+        )
+    return mask_arr > 0.0
+
+
+def _normalise_image(image, target_hw=None):
+    image = np.asarray(image)
+    if image.dtype != np.uint8:
+        image = np.clip(image, 0, 255).astype(np.uint8)
+    if image.ndim == 2:
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
+    elif image.ndim == 3 and image.shape[-1] == 4:
+        image = cv2.cvtColor(image, cv2.COLOR_RGBA2RGB)
+    target_h, target_w = _target_size(target_hw or image.shape[:2])
+    if image.shape[:2] != (target_h, target_w):
+        image = cv2.resize(
+            image, (target_w, target_h), interpolation=cv2.INTER_LINEAR
+        )
+    return image
+
+
+_COLORBAR_WIDTH = 92
+
+
+def render_flow_colorbar(height, max_magnitude):
+    """Render a vertical turbo colorbar labelled in image pixels.
+
+    Top is ``max_magnitude`` and bottom is zero.  The bar is intended to be
+    concatenated to the right of the source RGB image, so its labels use the
+    same pixel units as the converted displacement components.
+    """
+    height = int(height)
+    if height <= 0:
+        raise ValueError("height must be positive")
+    panel = np.full((height, _COLORBAR_WIDTH, 3), 255, dtype=np.uint8)
+
+    max_magnitude = float(max_magnitude)
+    if not math.isfinite(max_magnitude) or max_magnitude < 0.0:
+        max_magnitude = 0.0
+
+    bar_x0, bar_x1 = 10, 30
+    bar_y0, bar_y1 = 24, max(25, height - 14)
+    bar_h = bar_y1 - bar_y0
+    if bar_h > 0:
+        if max_magnitude > 0.0:
+            values = np.linspace(255, 0, bar_h, dtype=np.uint8)
+        else:
+            values = np.zeros(bar_h, dtype=np.uint8)
+        turbo = cv2.cvtColor(
+            cv2.applyColorMap(
+                values.reshape(bar_h, 1), cv2.COLORMAP_TURBO
+            ),
+            cv2.COLOR_BGR2RGB,
+        )
+        panel[bar_y0:bar_y1, bar_x0:bar_x1] = turbo
+        cv2.rectangle(
+            panel, (bar_x0, bar_y0), (bar_x1, bar_y1), (40, 40, 40), 1
+        )
+
+        digits = 1 if max_magnitude >= 10.0 else 2
+        for fraction in (0.0, 0.25, 0.5, 0.75, 1.0):
+            y = int(round(bar_y1 - fraction * bar_h))
+            y = min(max(y, bar_y0), bar_y1)
+            cv2.line(panel, (bar_x1, y), (bar_x1 + 5, y), (30, 30, 30), 1)
+            value = fraction * max_magnitude
+            cv2.putText(
+                panel,
+                f"{value:.{digits}f}",
+                (bar_x1 + 8, min(y + 4, height - 3)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.38,
+                (20, 20, 20),
+                1,
+                cv2.LINE_AA,
+            )
+
+    cv2.putText(
+        panel,
+        "|d| px",
+        (bar_x0, 15),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.42,
+        (20, 20, 20),
+        1,
+        cv2.LINE_AA,
+    )
+    cv2.line(panel, (0, 0), (0, height - 1), (210, 210, 210), 1)
+    return panel
+
+
+def render_flow_overlay(
+    flow,
+    image,
+    mask,
+    max_magnitude=None,
+    target_hw=None,
+    label=None,
+    alpha=0.45,
+    arrow_stride=None,
+):
+    """Overlay a displacement field on the original RGB image.
+
+    Outside the actual edit mask the original RGB pixels are preserved exactly.
+    Inside the mask a semi-transparent turbo heatmap encodes ``|flow|`` in image
+    pixels; sparse white arrows with black outlines show the actual ``dx, dy``
+    converted separately by source/latent width and height.  Image coordinates
+    are y-down, so a positive ``dy`` points down.  A vertical colorbar labelled
+    in image pixels is attached on the right.  The mask is always drawn, even
+    when the field is all zeros.
+    """
+    image = _normalise_image(image, target_hw)
+    target_h, target_w = image.shape[:2]
+    mask_bool = _mask_to_target(mask, (target_h, target_w))
+    dx, dy = flow_pixel_components(flow, (target_h, target_w))
+    magnitude = np.hypot(dx, dy)
+
+    if max_magnitude is None:
+        inside = magnitude[mask_bool]
+        max_magnitude = float(inside.max()) if inside.size else float(magnitude.max())
+    max_magnitude = float(max_magnitude)
+    if not math.isfinite(max_magnitude) or max_magnitude < 0.0:
+        max_magnitude = 0.0
+    normaliser = max_magnitude if max_magnitude > 0.0 else 1.0
+
+    normalised = np.clip(
+        magnitude / normaliser * 255.0, 0.0, 255.0
+    ).astype(np.uint8)
+    turbo = cv2.cvtColor(
+        cv2.applyColorMap(normalised, cv2.COLORMAP_TURBO),
+        cv2.COLOR_BGR2RGB,
+    )
+    blend = np.clip(
+        (1.0 - float(alpha)) * image.astype(np.float32)
+        + float(alpha) * turbo.astype(np.float32),
+        0.0,
+        255.0,
+    ).astype(np.uint8)
+    overlay = image.copy()
+    overlay[mask_bool] = blend[mask_bool]
+
+    # Sparse quiver on the latent grid, drawn at image-pixel displacement.
+    flow_np = _flow_to_numpy(flow)
+    latent_h, latent_w = flow_np.shape[:2]
+    if arrow_stride is None:
+        arrow_stride = max(1, int(round(min(latent_h, latent_w) / 6.0)))
+    arrow_stride = max(1, int(arrow_stride))
+    scale_x = target_w / float(latent_w)
+    scale_y = target_h / float(latent_h)
+    for y in range(arrow_stride // 2, latent_h, arrow_stride):
+        for x in range(arrow_stride // 2, latent_w, arrow_stride):
+            start_x = int(round(x * scale_x))
+            start_y = int(round(y * scale_y))
+            start_x = min(max(start_x, 0), target_w - 1)
+            start_y = min(max(start_y, 0), target_h - 1)
+            if not mask_bool[start_y, start_x]:
+                continue
+            vx = float(dx[start_y, start_x])
+            vy = float(dy[start_y, start_x])
+            if not math.isfinite(vx) or not math.isfinite(vy):
+                continue
+            if abs(vx) + abs(vy) <= 1e-6:
+                continue
+            end_x = int(round(start_x + vx))
+            end_y = int(round(start_y + vy))
+            if (end_x, end_y) == (start_x, start_y):
+                continue
+            cv2.arrowedLine(
+                overlay,
+                (start_x, start_y),
+                (end_x, end_y),
+                (0, 0, 0),
+                3,
+                tipLength=0.28,
+                line_type=cv2.LINE_AA,
+            )
+            cv2.arrowedLine(
+                overlay,
+                (start_x, start_y),
+                (end_x, end_y),
+                (255, 255, 255),
+                1,
+                tipLength=0.28,
+                line_type=cv2.LINE_AA,
+            )
+
+    panel = np.concatenate(
+        [overlay, render_flow_colorbar(target_h, max_magnitude)], axis=1
+    )
+    if label:
+        panel = _add_header(
+            panel, f"{label}  (common max |d|={max_magnitude:.2f} px, y-down)"
+        )
+    return panel
+
+
 def render_flow_preview(
     flow,
     max_magnitude=None,

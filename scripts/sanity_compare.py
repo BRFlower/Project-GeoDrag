@@ -4,14 +4,18 @@ Run with the official GeoDrag environment:
 
     /root/miniconda3/envs/geodrag/bin/python scripts/sanity_compare.py
     /root/miniconda3/envs/geodrag/bin/python scripts/sanity_compare.py --gpu-smoke
+    /root/miniconda3/envs/geodrag/bin/python scripts/sanity_compare.py --render-example
 
 The synthetic tests use a deterministic fake depth predictor; no model files
-are touched or written.
+are touched or written.  ``--render-example`` only reads the real artifacts in
+``app_results/compare`` and writes ``compare_overlay.png``.
 """
 
 import argparse
 import importlib.util
+import json
 import os
+import pickle
 import subprocess
 import sys
 import tempfile
@@ -29,7 +33,10 @@ from utils.drag_utils import (  # noqa: E402
     PARTITION_MODES,
     displacement_field_computation,
     flow_magnitudes,
-    render_flow_preview,
+    flow_pixel_components,
+    flow_pixel_magnitudes,
+    render_flow_colorbar,
+    render_flow_overlay,
     render_horizontal_mosaic,
     render_image_panel,
 )
@@ -304,27 +311,119 @@ def test_baseline_equivalence():
     assert_close(actual, expected, "baseline: absolute path unchanged", atol=1e-7)
 
 
-def test_preview_common_scale():
-    mask = make_mask()
-    small, _ = compute(
-        "fusion", mask, [[6.0, 8.0]], [[6.5, 8.0]]
+def test_flow_pixel_component_conversion():
+    """dx/dy 分别按源图/ latent 的宽高换算为图像像素。"""
+    flow = torch.ones(2, 4, 2)  # latent 2x4, dx=dy=1
+    dx, dy = flow_pixel_components(flow, target_hw=(4, 16))
+    assert_true(dx.shape == (4, 16) and dy.shape == (4, 16), "convert: target shape")
+    # source_W/latent_W = 4, source_H/latent_H = 2.
+    assert_true(np.allclose(dx, 4.0, atol=1e-6), "convert: dx uses width ratio")
+    assert_true(np.allclose(dy, 2.0, atol=1e-6), "convert: dy uses height ratio")
+    magnitude = flow_pixel_magnitudes(flow, (4, 16))
+    assert_true(
+        np.allclose(magnitude, np.hypot(4.0, 2.0), atol=1e-6),
+        "convert: pixel magnitude uses converted components",
     )
-    large, _ = compute(
-        "fusion", mask, [[6.0, 8.0]], [[10.0, 8.0]]
+
+
+def test_overlay_mask_and_zero_movement():
+    """mask 外保持原 RGB；零位移时仍按实际 mask 叠加热图与色标。"""
+    height = width = 64
+    image = make_source(height, width)
+    mask = np.zeros((height, width), dtype=np.float32)
+    mask[16:48, 20:52] = 1.0
+    inside = mask > 0
+    flow = torch.zeros(8, 8, 2)  # 零位移，但必须使用实际 mask
+
+    panel = render_flow_overlay(
+        flow, image, mask, max_magnitude=0.0, target_hw=(height, width)
+    )
+    colorbar_width = render_flow_colorbar(height, 0.0).shape[1]
+    assert_true(
+        panel.shape == (height, width + colorbar_width, 3),
+        "overlay: image + right colorbar",
+    )
+    overlaid = panel[:, :width]
+    assert_true(
+        np.array_equal(overlaid[~inside], image[~inside]),
+        "overlay: RGB outside mask is untouched",
     )
     assert_true(
-        float(flow_magnitudes(large).max()) > float(flow_magnitudes(small).max()),
-        "preview: test flows have different magnitudes",
+        np.any(overlaid[inside] != image[inside]),
+        "overlay: actual mask is still tinted with zero flow",
     )
-    common = float(flow_magnitudes(large).max())
-    p_small = render_flow_preview(small, max_magnitude=common, target_hw=(128, 128), label="small")
-    p_large = render_flow_preview(large, max_magnitude=common, target_hw=(128, 128), label="large")
-    assert_true(p_small.shape == p_large.shape, "preview: common-size panels")
-    mosaic = render_horizontal_mosaic([p_small, p_large])
-    assert_true(mosaic.ndim == 3 and mosaic.shape[-1] == 3, "preview: RGB mosaic")
+    assert_true(
+        not np.any(np.all(overlaid == 255, axis=-1)),
+        "overlay: zero flow draws no white arrows",
+    )
+    assert_true(
+        np.array_equal(
+            panel[:, width:], render_flow_colorbar(height, 0.0)
+        ),
+        "overlay: colorbar present and labelled in pixels",
+    )
+
+
+def test_overlay_y_down_actual_pixels():
+    """dy > 0 时箭头向图像下方延伸，长度使用换算后的像素分量。"""
+    height = width = 64
+    image = np.zeros((height, width, 3), dtype=np.uint8)
+    mask = np.ones((height, width), dtype=np.float32)
+    flow = np.zeros((8, 8, 2), dtype=np.float32)
+    flow[..., 1] = 1.0  # latent dy=+1 -> 8 px (64/8)
+    panel = render_flow_overlay(
+        flow,
+        image,
+        mask,
+        max_magnitude=8.0,
+        target_hw=(height, width),
+        arrow_stride=8,  # 只画 (4,4) 一个采样点 -> 源图 (32,32)
+    )
+    rgb = panel[:height, :width]
+    white = np.all(rgb == 255, axis=-1)
+    ys, xs = np.nonzero(white)
+    assert_true(ys.size > 0, "overlay: quiver arrow is drawn")
+    assert_true(int(ys.min()) >= 31, "overlay: arrow does not go up (y-down)")
+    assert_true(int(ys.max()) >= 37, "overlay: dy>0 points down by ~8 px")
+    assert_true(
+        int(np.abs(xs - 32).min()) <= 3,
+        "overlay: arrow starts at the sampled latent centre",
+    )
+
+
+def test_overlay_common_scale():
+    mask = make_mask()
+    small, _ = compute("fusion", mask, [[6.0, 8.0]], [[6.5, 8.0]])
+    large, _ = compute("fusion", mask, [[6.0, 8.0]], [[10.0, 8.0]])
+    assert_true(
+        float(flow_pixel_magnitudes(large, (128, 128)).max())
+        > float(flow_pixel_magnitudes(small, (128, 128)).max()),
+        "overlay: test flows have different pixel magnitudes",
+    )
+    common = float(flow_pixel_magnitudes(large, (128, 128)).max())
     image = make_source()
+    p_small = render_flow_overlay(
+        small, image, mask, max_magnitude=common, target_hw=(128, 128)
+    )
+    p_large = render_flow_overlay(
+        large, image, mask, max_magnitude=common, target_hw=(128, 128)
+    )
+    assert_true(p_small.shape == p_large.shape, "overlay: common-size panels")
+    colorbar_width = render_flow_colorbar(128, common).shape[1]
+    assert_true(
+        np.array_equal(
+            p_small[:, -colorbar_width:], p_large[:, -colorbar_width:]
+        ),
+        "overlay: shared scale uses an identical colorbar",
+    )
+    labelled = render_flow_overlay(
+        small, image, mask, max_magnitude=common, target_hw=(128, 128), label="small"
+    )
+    assert_true(labelled.shape[0] == 128 + 30, "overlay: optional header")
+    mosaic = render_horizontal_mosaic([p_small, p_large])
+    assert_true(mosaic.ndim == 3 and mosaic.shape[-1] == 3, "overlay: RGB mosaic")
     panel = render_image_panel(image, label="source")
-    assert_true(panel.shape[0] == image.shape[0] + 30, "preview: image header")
+    assert_true(panel.shape[0] == image.shape[0] + 30, "image panel: header")
 
 
 def test_compare_interface_pipeline():
@@ -421,18 +520,39 @@ def test_compare_interface_pipeline():
         ui_utils.run_drag_compare = original
 
     assert_true(final_mosaic.ndim == 3, "ui: final mosaic is an image")
-    assert_true(flow_mosaic.ndim == 3, "ui: flow mosaic is an image")
-    assert_true("Compare complete" in status, "ui: status populated")
+    assert_true(flow_mosaic.ndim == 3, "ui: overlay mosaic is an image")
+    assert_true("对比完成" in status, "ui: Chinese status populated")
+    assert_true("图像像素" in status, "ui: status explains pixel colourbar")
     out_dir = os.path.join(temp_dir, "compare")
     for name in (
         "compare_final.png",
-        "compare_flow.png",
+        "compare_overlay.png",
+        "overlay_absolute.png",
+        "overlay_full_mask_hard.png",
+        "overlay_fusion.png",
         "compare_diagnostics.json",
         "flow_absolute.npy",
         "flow_full_mask_hard.npy",
         "flow_fusion.npy",
     ):
         assert_true(os.path.exists(os.path.join(out_dir, name)), "ui: saved " + name)
+    with open(os.path.join(out_dir, "compare_diagnostics.json")) as handle:
+        diagnostics = json.load(handle)
+    assert_true(
+        diagnostics["overlay"]["common_scale_pixels"] > 0.0,
+        "ui: pixel-space shared scale saved",
+    )
+    assert_true(
+        diagnostics["overlay"]["y_axis"] == "image y-down",
+        "ui: y-down convention saved",
+    )
+    assert_true(
+        all(
+            diagnostics["diagnostics"][mode]["flow_max_pixels"] is not None
+            for mode in PARTITION_MODES
+        ),
+        "ui: per-mode pixel maxima saved",
+    )
 
     # Input validation must fail clearly instead of reaching torch.
     for bad_mask, bad_points, needle in (
@@ -505,6 +625,15 @@ def test_app_callback():
     )
     assert_true(found, "app: compare_guard is wired into the Gradio demo")
 
+    labels = [
+        str(getattr(block, "label", "") or "")
+        for block in getattr(app_module.demo, "blocks", {}).values()
+    ]
+    assert_true(
+        any("位移场叠加" in label for label in labels),
+        "app: overlay panel label is updated",
+    )
+
 
 def gpu_smoke():
     from utils.prepare_utils import prepare_models
@@ -575,20 +704,22 @@ def gpu_smoke():
     out_dir = os.path.join(ROOT, "app_results", "compare_gpu_smoke")
     os.makedirs(out_dir, exist_ok=True)
     final_panels = []
-    flow_panels = []
+    overlay_panels = []
     common = max(
-        float(flow_magnitudes(result["flows"][mode]).max())
+        float(flow_pixel_magnitudes(result["flows"][mode], (height, width)).max())
         for mode in PARTITION_MODES
     )
-    from utils.drag_utils import render_flow_preview, render_image_panel
+    from utils.drag_utils import render_image_panel
 
     for mode in PARTITION_MODES:
         final = postprocess_output(result["images"][mode], height, width)
         assert_true(np.isfinite(final).all(), "gpu: final finite " + mode)
         final_panels.append(render_image_panel(final, label=mode))
-        flow_panels.append(
-            render_flow_preview(
+        overlay_panels.append(
+            render_flow_overlay(
                 result["flows"][mode],
+                image,
+                mask[0, 0].detach().cpu().numpy(),
                 max_magnitude=common,
                 target_hw=(height, width),
                 label=mode,
@@ -597,15 +728,68 @@ def gpu_smoke():
     Image.fromarray(render_horizontal_mosaic(final_panels)).save(
         os.path.join(out_dir, "compare_final.png")
     )
-    Image.fromarray(render_horizontal_mosaic(flow_panels)).save(
-        os.path.join(out_dir, "compare_flow.png")
+    Image.fromarray(render_horizontal_mosaic(overlay_panels)).save(
+        os.path.join(out_dir, "compare_overlay.png")
     )
     print("GPU smoke OK; outputs in", out_dir)
+
+
+_REAL_EXAMPLE_LABELS = {
+    "absolute": "Original partition",
+    "full_mask_hard": "Full-mask nearest",
+    "fusion": "Full-mask inverse-square",
+}
+
+
+def render_real_example():
+    """用 app_results/compare 中真实的原图、mask 与 flow npy 生成叠加热图。"""
+    base = os.path.join(ROOT, "app_results", "compare")
+    image = np.asarray(
+        Image.open(os.path.join(base, "original_image.png")).convert("RGB")
+    )
+    with open(os.path.join(base, "meta_data.pkl"), "rb") as handle:
+        meta = pickle.load(handle)
+    mask = np.asarray(meta["mask"])
+    source_hw = image.shape[:2]
+
+    flows = {}
+    pixel_max = {}
+    for mode in PARTITION_MODES:
+        path = os.path.join(base, "flow_{}.npy".format(mode))
+        if not os.path.exists(path):
+            raise FileNotFoundError("Missing real flow file: " + path)
+        flows[mode] = np.load(path)
+        pixel_max[mode] = float(
+            flow_pixel_magnitudes(flows[mode], source_hw).max()
+        )
+    common = max(pixel_max.values())
+
+    panels = [
+        render_flow_overlay(
+            flows[mode],
+            image,
+            mask,
+            max_magnitude=common,
+            target_hw=source_hw,
+            label=_REAL_EXAMPLE_LABELS[mode],
+        )
+        for mode in PARTITION_MODES
+    ]
+    mosaic = render_horizontal_mosaic(panels)
+    output_path = os.path.join(base, "compare_overlay.png")
+    Image.fromarray(mosaic).save(output_path)
+    print(
+        "Real overlay example saved: {} ({}x{}), shared scale {:.4f} px".format(
+            output_path, mosaic.shape[1], mosaic.shape[0], common
+        )
+    )
+    return output_path
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--gpu-smoke", action="store_true")
+    parser.add_argument("--render-example", action="store_true")
     args = parser.parse_args()
 
     tests = [
@@ -616,7 +800,10 @@ def main():
         test_duplicate_points_and_conflicting_targets,
         test_degenerate_mask_and_constant_depth,
         test_empty_mask,
-        test_preview_common_scale,
+        test_flow_pixel_component_conversion,
+        test_overlay_mask_and_zero_movement,
+        test_overlay_y_down_actual_pixels,
+        test_overlay_common_scale,
         test_compare_interface_pipeline,
         test_app_callback,
     ]
@@ -637,6 +824,15 @@ def main():
         except Exception:
             failures.append("gpu_smoke")
             print("FAIL gpu_smoke")
+            traceback.print_exc()
+
+    if args.render_example:
+        try:
+            render_real_example()
+            print("PASS render_real_example")
+        except Exception:
+            failures.append("render_real_example")
+            print("FAIL render_real_example")
             traceback.print_exc()
 
     if failures:

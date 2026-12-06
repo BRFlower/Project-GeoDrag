@@ -113,3 +113,104 @@ cd /mnt/workspace/GeoDrag-restart
   不是 DragBench 指标复现。
 - 尚未 commit；后续若继续，应先在真实 DragBench case 上做定性/定量对比，
   再决定融合权重是否需要额外的数值保护或是否值得替换默认方法。
+
+## 2026-12-06 · Compare 位移场叠加可视化
+
+分支 `codex/displacement-overlay`；基线 `2ba8f2b`。未 commit、未部署，未修改
+模型文件或位移场计算。
+
+### 改动文件
+
+- `utils/drag_utils.py`
+  - 新增 `_target_size`、`flow_pixel_components`、`flow_pixel_magnitudes`、
+    `_mask_to_target`、`_normalise_image`、`render_flow_colorbar`、
+    `render_flow_overlay`。
+  - `flow_pixel_components` 严格执行分量分别换算：
+    `dx_px = dx * source_W / latent_W`、
+    `dy_px = dy * source_H / latent_H`，再分别重采样到源图网格。
+  - `render_flow_overlay`：
+    - `mask` 外逐像素复制原 RGB；`mask` 内用 `alpha=0.45` 混合 turbo 幅度。
+    - 在 latent 网格上稀疏采样（默认约每边 6 个点），箭头长度直接使用换算后
+      的图像像素 `dx/dy`，不翻转 y，正 `dy` 向下。
+    - 白色箭头 + 3px 黑色描边；起点必须在实际 mask 内。
+    - 右侧拼接 `render_flow_colorbar`，顶部为共享最大值、底部为 0，刻度单位
+      为图像像素（标题 `|d| px`）。
+    - 零幅度时仍按实际 mask 绘制 turbo(0) 热图；色标显示 0.00。
+  - `render_flow_preview` 保留为旧接口，Compare 已不再调用。
+  - `displacement_field_computation` / `run_drag_compare` / `latent_relocation`
+    未改。
+- `utils/ui_utils.py`
+  - 导入改为 `flow_pixel_magnitudes`、`render_flow_overlay`。
+  - `_COMPARE_PANEL_LABELS_ZH` 新增中文模式名。
+  - `_diagnostics_summary` 新增可选 `flow_max_pixels`。
+  - `run_compare_interface`：
+    - 共享色标改为三种场在源图上的像素幅度最大值。
+    - 三个叠加面板使用同一 `common_vmax`、原 `source_image` 和实际 `mask`。
+    - 输出 `compare_overlay.png`、`overlay_<mode>.png`；不再写
+      `compare_flow.png`、`flow_preview_<mode>.png`。
+    - `compare_diagnostics.json` 新增 `overlay` 段（共享像素色标、分量换算、
+      y-down、实际 mask）；每模式新增 `flow_max_pixels`。
+    - 状态栏改为中文，说明叠加规则、像素色标和每模式 latent/像素最大位移。
+    - 最终图、flow npy、weights npy 和 diagnostics 计算均保持。
+- `app.py`
+  - Compare Accordion、最终图标签、叠加图标签和初始状态改为中文。
+  - 叠加图变量名改为 `compare_overlay_image`；`compare_guard` 输入与输出顺序
+    不变，仍返回最终图、叠加图、状态和 Accordion 更新。
+- `scripts/sanity_compare.py`
+  - 新增：
+    - `test_flow_pixel_component_conversion`：非方形源图/latent 下分别换算。
+    - `test_overlay_mask_and_zero_movement`：mask 外原图逐像素不变；零位移仍
+      使用实际 mask；零位移不画白箭头；色标存在。
+    - `test_overlay_y_down_actual_pixels`：`dy>0` 箭头只向下，长度约等于换算
+      后的像素位移。
+    - `test_overlay_common_scale`：相同共享色标对应相同色标栏。
+  - UI pipeline 断言改为中文状态、`compare_overlay.png`、`overlay_<mode>.png`
+    和新增 JSON 字段。
+  - app callback 增加中文叠加图标签检查。
+  - 新增 `render_real_example` 与 `--render-example`；`--gpu-smoke` 的预览也
+    改为叠加热图并输出 `compare_overlay.png`。
+
+### 保留语义（后续继续满足）
+
+- 原始分割与 `7983ba0` 逐元素一致，`atol=1e-7` 测试仍通过。
+- 深度公式仍为 `(depth / depth_at_handle) ** alpha`；clamp 仍为
+  `lower_scale..upper_scale`；没有新增深度门控。
+- `gamma = gamma_ratio * 2 * R`；`O,R` 仍来自 per-handle Voronoi 子 mask。
+- 三种模式的位移场计算、共享 inversion/depth/seed、最终图像生成未改。
+- `inference_drag.py`、`inference_dragbench.py`、`configs/base_configs.yaml`
+  未改。
+
+### 验证命令与结果
+
+```bash
+cd /mnt/workspace/GeoDrag-restart
+/root/miniconda3/envs/geodrag/bin/python -m py_compile \
+  app.py utils/drag_utils.py utils/ui_utils.py utils/__init__.py \
+  scripts/sanity_compare.py
+# COMPILE_OK
+
+/root/miniconda3/envs/geodrag/bin/python scripts/sanity_compare.py --render-example
+# PASS baseline equivalence / single handle / opposing handles /
+#      fusion weights & anchors / duplicate points / degenerate mask /
+#      empty mask / pixel component conversion / mask & zero movement /
+#      y-down arrows / shared colorbar / UI pipeline / app callback
+# Real overlay example saved: app_results/compare/compare_overlay.png
+#   (1828x542), shared scale 119.2694 px
+# ALL TESTS PASSED
+```
+
+本轮没有运行真实模型推理；示例直接读取已有的
+`app_results/compare/original_image.png`、`meta_data.pkl` 和三个 `flow_*.npy`。
+`--gpu-smoke` 未在本轮重新执行。
+
+### 已知限制 / 注意点
+
+- 旧文件名 `compare_flow.png`、`flow_preview_<mode>.png` 不再由 Compare 写出；
+  新的文件名为 `compare_overlay.png`、`overlay_<mode>.png`。旧的
+  `app_results/compare/compare_flow.png` 可能仍留在磁盘上，属于历史产物。
+- 图像内标题和色标文字使用 OpenCV Hershey 字体（ASCII），因此保留
+  `Original partition` 等英文；Gradio 标签和状态栏已改为中文。
+- 箭头从 latent 网格采样，起点限制在 mask 内，但较长的真实位移可能使箭头
+  末端伸出 mask 边界；这是为了显示实际 `dx/dy` 而不截断向量。
+- 热图和色标使用三种模式共享的像素最大值；最大值来自源图像素换算后的幅度。
+- 未 commit、未部署；未修改模型文件。

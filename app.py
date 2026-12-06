@@ -205,24 +205,25 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
                 run_button = gr.Button("Run")
                 compare_button = gr.Button("Compare")
                 clear_all_button = gr.Button("Clear All")
-            with gr.Accordion("🔬 Compare modes (original partition vs full-mask variants)", open=False) as compare_accordion:
+            with gr.Accordion("🔬 对比模式（原始分割 vs full-mask 变体）", open=False) as compare_accordion:
                 gr.Markdown(
-                    "Uses the current image, mask and handle/target pairs. All "
-                    "three modes share one inversion latent, the same depth map "
-                    "and the same sampling seed; only multi-handle aggregation "
-                    "changes. No extra depth gate is applied."
+                    "使用当前图像、mask 与 handle/target。三种模式共享同一次 "
+                    "反演 latent、同一 depth map 和同一采样种子；仅多 handle "
+                    "聚合方式不同，没有额外深度门控。叠加热图在 mask 外保留"
+                    "原 RGB，mask 内显示半透明 turbo 幅度、白色黑边 dx/dy "
+                    "箭头（图像像素，y 轴向下）和右侧竖向像素色标。"
                 )
                 compare_final_image = gr.Image(
                     type="numpy",
-                    label="Final images side by side: original partition | full-mask nearest | full-mask inverse-square",
+                    label="最终编辑图并排：原始分割 | 全掩码最近邻 | 全掩码逆平方",
                     interactive=False,
                 )
-                compare_flow_image = gr.Image(
+                compare_overlay_image = gr.Image(
                     type="numpy",
-                    label="Common-scale flow previews (hue=direction, brightness=|flow|)",
+                    label="位移场叠加对比（mask 外原图；mask 内 turbo 幅度；箭头=dx/dy 图像像素，y 向下；三种场共享色标）",
                     interactive=False,
                 )
-                compare_status = gr.Markdown("Run Compare to populate this panel.")
+                compare_status = gr.Markdown("点击 Compare 后在此显示对比结果。")
             with gr.Accordion("LoRA (Optional)", open=False):
                 with gr.Row():
                     prompt = gr.Textbox(label="Prompt", info='Text prompt for the model')
@@ -354,7 +355,7 @@ with gr.Blocks(theme=app_theme, css=loading_css) as demo:
          lora_path,
          gr.State(DEFAULT_DEVICE)
         ],
-        [compare_final_image, compare_flow_image, compare_status, compare_accordion]
+        [compare_final_image, compare_overlay_image, compare_status, compare_accordion]
     )
 
     save_button.click(
